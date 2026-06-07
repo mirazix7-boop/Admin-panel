@@ -1,0 +1,582 @@
+import { useState, useEffect } from "react";
+
+const DEFAULT_API = "https://raw.githubusercontent.com/olkite/olkitetv/refs/heads/main/olkitetv.m3u";
+const DEFAULT_PASSWORD = "spiral2025";
+
+const CATEGORIES = [
+  { id: "bangladeshi", label: "🇧🇩 বাংলাদেশী চ্যানেল", color: "#22c55e" },
+  { id: "sports",      label: "⚽ স্পোর্টস",           color: "#f59e0b" },
+  { id: "news",        label: "📰 নিউজ",               color: "#3b82f6" },
+  { id: "entertainment",label:"🎬 বিনোদন",             color: "#a855f7" },
+  { id: "islamic",     label: "☪️ ইসলামিক",            color: "#10b981" },
+  { id: "other",       label: "📡 অন্যান্য",            color: "#6366f1" },
+];
+
+// ── tiny toast ──────────────────────────────────────────────────────────────
+function Toast({ msg, type, onDone }) {
+  useEffect(() => { const t = setTimeout(onDone, 2800); return () => clearTimeout(t); }, []);
+  const bg = type === "success" ? "#22c55e" : type === "error" ? "#e63946" : "#3b82f6";
+  return (
+    <div style={{
+      position:"fixed",bottom:28,right:28,zIndex:9999,
+      background:bg,color:"#fff",padding:"11px 22px",
+      borderRadius:10,fontSize:13,fontWeight:600,
+      boxShadow:"0 8px 32px rgba(0,0,0,.4)",
+      animation:"slideUp .3s ease"
+    }}>{msg}</div>
+  );
+}
+
+// ── confirm modal ───────────────────────────────────────────────────────────
+function Confirm({ msg, onYes, onNo }) {
+  return (
+    <div style={{position:"fixed",inset:0,background:"rgba(0,0,0,.7)",zIndex:1000,display:"flex",alignItems:"center",justifyContent:"center"}}>
+      <div style={{background:"#111827",border:"1px solid #1b2535",borderRadius:14,padding:"28px 32px",maxWidth:340,width:"90%",textAlign:"center"}}>
+        <div style={{fontSize:14,color:"#dde4f0",marginBottom:20,lineHeight:1.6}}>{msg}</div>
+        <div style={{display:"flex",gap:10,justifyContent:"center"}}>
+          <button onClick={onYes} style={{background:"#e63946",color:"#fff",border:"none",padding:"8px 22px",borderRadius:8,cursor:"pointer",fontSize:13,fontWeight:600}}>হ্যাঁ</button>
+          <button onClick={onNo}  style={{background:"#1b2535",color:"#9cb0c8",border:"1px solid #1b2535",padding:"8px 22px",borderRadius:8,cursor:"pointer",fontSize:13}}>না</button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+export default function AdminPanel() {
+  // ── auth
+  const [authed, setAuthed]     = useState(false);
+  const [pwInput, setPwInput]   = useState("");
+  const [pwErr, setPwErr]       = useState(false);
+
+  // ── nav
+  const [tab, setTab]           = useState("dashboard");
+
+  // ── persistent data
+  const [apiUrl, setApiUrl]     = useState(DEFAULT_API);
+  const [notices, setNotices]   = useState([]);
+  const [extraChs, setExtraChs] = useState([]);
+  const [password, setPassword] = useState(DEFAULT_PASSWORD);
+
+  // ── ui states
+  const [toast, setToast]       = useState(null);
+  const [confirm, setConfirm]   = useState(null);
+  const [loading, setLoading]   = useState(true);
+  const [apiPreview, setApiPreview]   = useState(null);
+  const [apiPreviewLoading, setApiPreviewLoading] = useState(false);
+
+  // forms
+  const [newApi, setNewApi]     = useState("");
+  const [newNotice, setNewNotice] = useState({ title:"", body:"", type:"info" });
+  const [newCh, setNewCh]       = useState({ name:"", logo:"", url:"", cat:"other" });
+  const [newPw, setNewPw]       = useState({ cur:"", next:"", confirm:"" });
+  const [editNotice, setEditNotice] = useState(null);
+
+  // ── load from storage ──────────────────────────────────────────────────────
+  useEffect(() => {
+    (async () => {
+      try {
+        const [a, n, e, p] = await Promise.all([
+          window.storage.get("spiral:apiUrl").catch(()=>null),
+          window.storage.get("spiral:notices").catch(()=>null),
+          window.storage.get("spiral:extraChannels").catch(()=>null),
+          window.storage.get("spiral:password").catch(()=>null),
+        ]);
+        if (a) setApiUrl(a.value);
+        if (n) setNotices(JSON.parse(n.value));
+        if (e) setExtraChs(JSON.parse(e.value));
+        if (p) setPassword(p.value);
+      } catch(e) {}
+      setLoading(false);
+    })();
+  }, []);
+
+  const save = async (key, val) => {
+    try { await window.storage.set(key, typeof val === "string" ? val : JSON.stringify(val)); }
+    catch(e) { showToast("সেভ করা যায়নি!", "error"); }
+  };
+
+  const showToast = (msg, type="success") => setToast({ msg, type });
+
+  // ── login ──────────────────────────────────────────────────────────────────
+  if (loading) return (
+    <div style={{height:"100vh",display:"flex",alignItems:"center",justifyContent:"center",background:"#07090f",color:"#4b5e78",fontFamily:"sans-serif",fontSize:14}}>
+      লোড হচ্ছে…
+    </div>
+  );
+
+  if (!authed) return (
+    <div style={{height:"100vh",display:"flex",alignItems:"center",justifyContent:"center",background:"#07090f",fontFamily:"'DM Sans',sans-serif"}}>
+      <style>{`@import url('https://fonts.googleapis.com/css2?family=Bebas+Neue&family=DM+Sans:wght@400;600&display=swap');@keyframes slideUp{from{transform:translateY(16px);opacity:0}to{transform:translateY(0);opacity:1}}`}</style>
+      <div style={{background:"#0d1117",border:"1px solid #1b2535",borderRadius:18,padding:"44px 40px",width:340,textAlign:"center",boxShadow:"0 24px 80px rgba(0,0,0,.6)"}}>
+        <div style={{fontFamily:"'Bebas Neue',sans-serif",fontSize:32,letterSpacing:4,background:"linear-gradient(120deg,#e63946,#ff6b35)",WebkitBackgroundClip:"text",WebkitTextFillColor:"transparent",marginBottom:6}}>SPIRAL TV</div>
+        <div style={{fontSize:12,color:"#4b5e78",letterSpacing:2,marginBottom:32}}>ADMIN PANEL</div>
+        <input
+          type="password" placeholder="পাসওয়ার্ড দিন"
+          value={pwInput} onChange={e=>{setPwInput(e.target.value);setPwErr(false);}}
+          onKeyDown={e=>e.key==="Enter"&&doLogin()}
+          style={{width:"100%",background:"#111827",border:`1px solid ${pwErr?"#e63946":"#1b2535"}`,color:"#dde4f0",padding:"12px 16px",borderRadius:10,fontSize:14,outline:"none",fontFamily:"inherit",marginBottom:12,boxSizing:"border-box"}}
+        />
+        {pwErr && <div style={{color:"#e63946",fontSize:12,marginBottom:10}}>পাসওয়ার্ড ভুল হয়েছে।</div>}
+        <button onClick={doLogin} style={{width:"100%",background:"linear-gradient(120deg,#e63946,#ff6b35)",color:"#fff",border:"none",padding:"12px",borderRadius:10,fontSize:14,fontWeight:700,cursor:"pointer",fontFamily:"inherit",letterSpacing:.5}}>
+          প্রবেশ করুন →
+        </button>
+      </div>
+    </div>
+  );
+
+  function doLogin() {
+    if (pwInput === password) { setAuthed(true); setPwErr(false); }
+    else { setPwErr(true); }
+  }
+
+  // ── helpers ────────────────────────────────────────────────────────────────
+  const catColor = id => CATEGORIES.find(c=>c.id===id)?.color || "#6366f1";
+
+  // ── API preview ────────────────────────────────────────────────────────────
+  async function previewApi(url) {
+    setApiPreviewLoading(true); setApiPreview(null);
+    try {
+      const res = await fetch(url);
+      const txt = await res.text();
+      const lines = txt.split("\n").map(l=>l.trim()).filter(Boolean);
+      let count = 0;
+      for (const l of lines) if (l.startsWith("#EXTINF")) count++;
+      setApiPreview({ ok:true, count, snippet: lines.slice(0,6).join("\n") });
+    } catch(e) {
+      setApiPreview({ ok:false });
+    }
+    setApiPreviewLoading(false);
+  }
+
+  async function saveApi() {
+    if (!newApi.trim()) return;
+    setApiUrl(newApi.trim());
+    await save("spiral:apiUrl", newApi.trim());
+    setNewApi("");
+    setApiPreview(null);
+    showToast("✅ API URL সেভ হয়েছে!");
+  }
+
+  function resetApi() {
+    setConfirm({ msg:"ডিফল্ট API URL এ ফিরে যেতে চান?", onYes: async()=>{
+      setApiUrl(DEFAULT_API); await save("spiral:apiUrl", DEFAULT_API);
+      setNewApi(""); setApiPreview(null); setConfirm(null);
+      showToast("ডিফল্ট API সেট হয়েছে।");
+    }, onNo:()=>setConfirm(null)});
+  }
+
+  // ── notices ────────────────────────────────────────────────────────────────
+  async function addNotice() {
+    if (!newNotice.title.trim() || !newNotice.body.trim()) return showToast("শিরোনাম ও বিষয় দিন।","error");
+    const n = [...notices, { id:Date.now(), ...newNotice, date: new Date().toLocaleDateString("bn-BD"), active:true }];
+    setNotices(n); await save("spiral:notices", n);
+    setNewNotice({ title:"", body:"", type:"info" });
+    showToast("✅ নোটিশ যুক্ত হয়েছে!");
+  }
+  async function toggleNotice(id) {
+    const n = notices.map(x=>x.id===id?{...x,active:!x.active}:x);
+    setNotices(n); await save("spiral:notices",n);
+  }
+  async function deleteNotice(id) {
+    const n = notices.filter(x=>x.id!==id);
+    setNotices(n); await save("spiral:notices",n); showToast("নোটিশ মুছে ফেলা হয়েছে।","error");
+  }
+  async function saveEditedNotice() {
+    const n = notices.map(x=>x.id===editNotice.id?editNotice:x);
+    setNotices(n); await save("spiral:notices",n);
+    setEditNotice(null); showToast("✅ নোটিশ আপডেট হয়েছে!");
+  }
+
+  // ── extra channels ─────────────────────────────────────────────────────────
+  async function addChannel() {
+    if (!newCh.name.trim() || !newCh.url.trim()) return showToast("চ্যানেলের নাম ও URL দিন।","error");
+    const c = [...extraChs, { id:Date.now(), ...newCh }];
+    setExtraChs(c); await save("spiral:extraChannels",c);
+    setNewCh({ name:"", logo:"", url:"", cat:"other" });
+    showToast("✅ চ্যানেল যুক্ত হয়েছে!");
+  }
+  async function deleteChannel(id) {
+    const c = extraChs.filter(x=>x.id!==id);
+    setExtraChs(c); await save("spiral:extraChannels",c); showToast("চ্যানেল মুছে ফেলা হয়েছে।","error");
+  }
+
+  // ── password change ────────────────────────────────────────────────────────
+  async function changePassword() {
+    if (newPw.cur !== password) return showToast("বর্তমান পাসওয়ার্ড ভুল।","error");
+    if (newPw.next.length < 6) return showToast("নতুন পাসওয়ার্ড ৬ অক্ষরের বেশি হতে হবে।","error");
+    if (newPw.next !== newPw.confirm) return showToast("পাসওয়ার্ড মিলছে না।","error");
+    setPassword(newPw.next); await save("spiral:password", newPw.next);
+    setNewPw({ cur:"", next:"", confirm:"" });
+    showToast("✅ পাসওয়ার্ড পরিবর্তন হয়েছে!");
+  }
+
+  // ── styles ─────────────────────────────────────────────────────────────────
+  const S = {
+    wrap:    { display:"flex", height:"100vh", background:"#07090f", fontFamily:"'DM Sans',sans-serif", color:"#dde4f0", overflow:"hidden" },
+    side:    { width:220, background:"#0d1117", borderRight:"1px solid #1b2535", display:"flex", flexDirection:"column", flexShrink:0 },
+    sideTop: { padding:"24px 20px 16px" },
+    logo:    { fontFamily:"'Bebas Neue',sans-serif", fontSize:22, letterSpacing:3, background:"linear-gradient(120deg,#e63946,#ff6b35)", WebkitBackgroundClip:"text", WebkitTextFillColor:"transparent" },
+    badge:   { fontSize:9, color:"#4b5e78", letterSpacing:2, marginTop:2 },
+    nav:     { flex:1, padding:"8px 10px", display:"flex", flexDirection:"column", gap:2 },
+    navItem: (active) => ({
+      display:"flex", alignItems:"center", gap:10, padding:"9px 12px", borderRadius:8,
+      cursor:"pointer", fontSize:13, fontWeight:active?600:400,
+      background:active?"rgba(230,57,70,.1)":"transparent",
+      color:active?"#e63946":"#9cb0c8",
+      border:active?"1px solid rgba(230,57,70,.2)":"1px solid transparent",
+      transition:"all .15s",
+    }),
+    sideBot: { padding:"16px 20px", borderTop:"1px solid #1b2535" },
+    main:    { flex:1, overflow:"auto", padding:"32px 36px" },
+    h1:      { fontFamily:"'Bebas Neue',sans-serif", fontSize:26, letterSpacing:3, marginBottom:6 },
+    sub:     { fontSize:13, color:"#4b5e78", marginBottom:28 },
+    card:    { background:"#0d1117", border:"1px solid #1b2535", borderRadius:14, padding:"24px 24px", marginBottom:20 },
+    cardTitle:{ fontSize:12, fontWeight:700, letterSpacing:1.5, color:"#4b5e78", textTransform:"uppercase", marginBottom:16 },
+    input:   { width:"100%", background:"#111827", border:"1px solid #1b2535", color:"#dde4f0", padding:"10px 14px", borderRadius:8, fontSize:13, outline:"none", fontFamily:"'DM Sans',sans-serif", boxSizing:"border-box" },
+    textarea:{ width:"100%", background:"#111827", border:"1px solid #1b2535", color:"#dde4f0", padding:"10px 14px", borderRadius:8, fontSize:13, outline:"none", fontFamily:"'DM Sans',sans-serif", boxSizing:"border-box", resize:"vertical", minHeight:80 },
+    select:  { background:"#111827", border:"1px solid #1b2535", color:"#dde4f0", padding:"10px 14px", borderRadius:8, fontSize:13, outline:"none", fontFamily:"'DM Sans',sans-serif" },
+    btn:     (color="#e63946") => ({ background:color, color:"#fff", border:"none", padding:"10px 20px", borderRadius:8, fontSize:13, fontWeight:600, cursor:"pointer", fontFamily:"'DM Sans',sans-serif" }),
+    btnGhost:{ background:"transparent", color:"#9cb0c8", border:"1px solid #1b2535", padding:"9px 16px", borderRadius:8, fontSize:12, cursor:"pointer", fontFamily:"'DM Sans',sans-serif" },
+    row:     { display:"flex", gap:12, alignItems:"flex-start", flexWrap:"wrap" },
+    label:   { fontSize:12, color:"#9cb0c8", marginBottom:6, display:"block" },
+    statCard:{ background:"#111827", border:"1px solid #1b2535", borderRadius:12, padding:"20px 22px", flex:1, minWidth:140 },
+    statNum: (c)=>({ fontFamily:"'Bebas Neue',sans-serif", fontSize:34, letterSpacing:2, color:c||"#e63946" }),
+    statLabel:{ fontSize:11, color:"#4b5e78", marginTop:4, letterSpacing:.5 },
+    tag:     (c)=>({ background:`${c}22`, color:c, border:`1px solid ${c}44`, padding:"2px 10px", borderRadius:20, fontSize:10, fontWeight:700, letterSpacing:.5 }),
+  };
+
+  const TABS = [
+    { id:"dashboard", icon:"📊", label:"Dashboard" },
+    { id:"api",       icon:"🔗", label:"API সেটিংস" },
+    { id:"notices",   icon:"📢", label:"নোটিশ" },
+    { id:"channels",  icon:"📺", label:"চ্যানেল যুক্ত করুন" },
+    { id:"settings",  icon:"⚙️", label:"সেটিংস" },
+  ];
+
+  const noticeTypeColor = { info:"#3b82f6", warning:"#f59e0b", success:"#22c55e", urgent:"#e63946" };
+  const noticeTypeLabel = { info:"তথ্য", warning:"সতর্কতা", success:"সফলতা", urgent:"জরুরি" };
+
+  return (
+    <div style={S.wrap}>
+      <style>{`
+        @import url('https://fonts.googleapis.com/css2?family=Bebas+Neue&family=DM+Sans:wght@300;400;500;600&display=swap');
+        @keyframes slideUp{from{transform:translateY(16px);opacity:0}to{transform:translateY(0);opacity:1}}
+        input:focus,textarea:focus,select:focus{border-color:#e6394677!important;}
+        ::-webkit-scrollbar{width:4px;height:4px}
+        ::-webkit-scrollbar-thumb{background:#1b2535;border-radius:2px}
+        ::-webkit-scrollbar-track{background:transparent}
+      `}</style>
+
+      {/* SIDEBAR */}
+      <div style={S.side}>
+        <div style={S.sideTop}>
+          <div style={S.logo}>SPIRAL TV</div>
+          <div style={S.badge}>ADMIN PANEL</div>
+        </div>
+        <nav style={S.nav}>
+          {TABS.map(t => (
+            <div key={t.id} style={S.navItem(tab===t.id)} onClick={()=>setTab(t.id)}>
+              <span>{t.icon}</span><span>{t.label}</span>
+            </div>
+          ))}
+        </nav>
+        <div style={S.sideBot}>
+          <div style={{fontSize:11,color:"#4b5e78",marginBottom:8}}>লগইন অ্যাকাউন্ট</div>
+          <div style={{fontSize:12,color:"#9cb0c8",fontWeight:600}}>Admin</div>
+          <button onClick={()=>{setAuthed(false);setPwInput("");}} style={{...S.btnGhost,marginTop:10,width:"100%",fontSize:11,padding:"7px 12px"}}>
+            লগআউট
+          </button>
+        </div>
+      </div>
+
+      {/* MAIN */}
+      <div style={S.main}>
+
+        {/* ── DASHBOARD ── */}
+        {tab==="dashboard" && <>
+          <div style={S.h1}>Dashboard</div>
+          <div style={S.sub}>SPIRAL TV এর সর্বশেষ অবস্থা</div>
+
+          {/* stats */}
+          <div style={{...S.row, marginBottom:24}}>
+            <div style={S.statCard}><div style={S.statNum("#e63946")}>{notices.filter(n=>n.active).length}</div><div style={S.statLabel}>সক্রিয় নোটিশ</div></div>
+            <div style={S.statCard}><div style={S.statNum("#f59e0b")}>{extraChs.length}</div><div style={S.statLabel}>যুক্ত চ্যানেল</div></div>
+            <div style={S.statCard}><div style={S.statNum("#22c55e")}>24/7</div><div style={S.statLabel}>লাইভ স্ট্রিম</div></div>
+            <div style={S.statCard}><div style={S.statNum("#3b82f6")}>{CATEGORIES.length}</div><div style={S.statLabel}>ক্যাটাগরি</div></div>
+          </div>
+
+          {/* current API */}
+          <div style={S.card}>
+            <div style={S.cardTitle}>বর্তমান API URL</div>
+            <div style={{background:"#111827",border:"1px solid #1b2535",borderRadius:8,padding:"12px 14px",fontSize:12,color:"#9cb0c8",wordBreak:"break-all",lineHeight:1.6}}>
+              {apiUrl}
+            </div>
+            <button style={{...S.btnGhost,marginTop:12,fontSize:12}} onClick={()=>setTab("api")}>পরিবর্তন করুন →</button>
+          </div>
+
+          {/* active notices */}
+          <div style={S.card}>
+            <div style={S.cardTitle}>সক্রিয় নোটিশ</div>
+            {notices.filter(n=>n.active).length === 0
+              ? <div style={{color:"#4b5e78",fontSize:13}}>কোনো সক্রিয় নোটিশ নেই।</div>
+              : notices.filter(n=>n.active).map(n=>(
+                <div key={n.id} style={{display:"flex",alignItems:"center",gap:12,padding:"10px 14px",background:"#111827",borderRadius:8,marginBottom:8,border:"1px solid #1b2535"}}>
+                  <div style={S.tag(noticeTypeColor[n.type]||"#3b82f6")}>{noticeTypeLabel[n.type]||n.type}</div>
+                  <div style={{flex:1}}>
+                    <div style={{fontSize:13,fontWeight:600}}>{n.title}</div>
+                    <div style={{fontSize:11,color:"#4b5e78",marginTop:2}}>{n.date}</div>
+                  </div>
+                </div>
+              ))
+            }
+            <button style={{...S.btnGhost,marginTop:12,fontSize:12}} onClick={()=>setTab("notices")}>সব নোটিশ দেখুন →</button>
+          </div>
+
+          {/* extra channels */}
+          <div style={S.card}>
+            <div style={S.cardTitle}>সম্প্রতি যুক্ত চ্যানেল</div>
+            {extraChs.length === 0
+              ? <div style={{color:"#4b5e78",fontSize:13}}>কোনো চ্যানেল যুক্ত হয়নি।</div>
+              : extraChs.slice(-5).reverse().map(c=>(
+                <div key={c.id} style={{display:"flex",alignItems:"center",gap:10,padding:"9px 12px",background:"#111827",borderRadius:8,marginBottom:6,border:"1px solid #1b2535"}}>
+                  {c.logo && <img src={c.logo} alt="" style={{width:32,height:32,borderRadius:6,objectFit:"contain",background:"#151e2d",border:"1px solid #1b2535"}} onError={e=>e.target.style.display="none"}/>}
+                  <div style={{flex:1}}>
+                    <div style={{fontSize:13,fontWeight:600}}>{c.name}</div>
+                    <div style={{fontSize:10,color:catColor(c.cat)}}>{CATEGORIES.find(x=>x.id===c.cat)?.label||c.cat}</div>
+                  </div>
+                </div>
+              ))
+            }
+          </div>
+        </>}
+
+        {/* ── API SETTINGS ── */}
+        {tab==="api" && <>
+          <div style={S.h1}>API সেটিংস</div>
+          <div style={S.sub}>M3U প্লেলিস্ট URL পরিবর্তন করুন</div>
+
+          <div style={S.card}>
+            <div style={S.cardTitle}>বর্তমান API URL</div>
+            <div style={{background:"#111827",border:"1px solid #1b2535",borderRadius:8,padding:"12px 14px",fontSize:12,color:"#9cb0c8",wordBreak:"break-all",lineHeight:1.7,marginBottom:8}}>
+              {apiUrl}
+            </div>
+            <button style={{...S.btnGhost,fontSize:12}} onClick={resetApi}>ডিফল্টে ফিরুন</button>
+          </div>
+
+          <div style={S.card}>
+            <div style={S.cardTitle}>নতুন API URL সেট করুন</div>
+            <label style={S.label}>M3U Playlist URL</label>
+            <input style={{...S.input,marginBottom:12}} placeholder="https://example.com/playlist.m3u" value={newApi} onChange={e=>setNewApi(e.target.value)}/>
+            <div style={{...S.row, marginBottom:16}}>
+              <button style={S.btn()} onClick={()=>newApi.trim()&&previewApi(newApi.trim())} disabled={!newApi.trim()}>
+                {apiPreviewLoading?"পরীক্ষা হচ্ছে…":"🔍 যাচাই করুন"}
+              </button>
+              <button style={S.btn("#22c55e")} onClick={saveApi} disabled={!newApi.trim()}>✅ সেভ করুন</button>
+            </div>
+
+            {apiPreview && (
+              <div style={{background:apiPreview.ok?"rgba(34,197,94,.07)":"rgba(230,57,70,.07)",border:`1px solid ${apiPreview.ok?"rgba(34,197,94,.25)":"rgba(230,57,70,.25)"}`,borderRadius:8,padding:"14px 16px"}}>
+                {apiPreview.ok ? <>
+                  <div style={{color:"#22c55e",fontWeight:700,fontSize:13,marginBottom:8}}>✅ সফলভাবে লোড হয়েছে — {apiPreview.count} টি চ্যানেল পাওয়া গেছে</div>
+                  <pre style={{fontSize:11,color:"#4b5e78",whiteSpace:"pre-wrap",wordBreak:"break-all",lineHeight:1.6,margin:0}}>{apiPreview.snippet}</pre>
+                </> : <div style={{color:"#e63946",fontSize:13}}>❌ URL লোড করা যায়নি। সঠিক URL দিন।</div>}
+              </div>
+            )}
+          </div>
+
+          <div style={S.card}>
+            <div style={S.cardTitle}>📌 নির্দেশনা</div>
+            <ul style={{color:"#9cb0c8",fontSize:13,lineHeight:2,paddingLeft:18}}>
+              <li>URL টি অবশ্যই একটি বৈধ M3U বা M3U8 প্লেলিস্ট হতে হবে।</li>
+              <li>CORS সমর্থিত URL ব্যবহার করুন।</li>
+              <li>সেভ করার পর মেইন সাইট রিফ্রেশ করলে নতুন চ্যানেল দেখাবে।</li>
+              <li>পরিবর্তন করার আগে <strong>যাচাই করুন</strong> বাটন চাপুন।</li>
+            </ul>
+          </div>
+        </>}
+
+        {/* ── NOTICES ── */}
+        {tab==="notices" && <>
+          <div style={S.h1}>নোটিশ ম্যানেজমেন্ট</div>
+          <div style={S.sub}>Dashboard এ দর্শকদের জন্য নোটিশ পাঠান</div>
+
+          {/* add form */}
+          <div style={S.card}>
+            <div style={S.cardTitle}>নতুন নোটিশ যুক্ত করুন</div>
+            <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:12,marginBottom:12}}>
+              <div>
+                <label style={S.label}>শিরোনাম *</label>
+                <input style={S.input} placeholder="নোটিশের শিরোনাম" value={newNotice.title} onChange={e=>setNewNotice({...newNotice,title:e.target.value})}/>
+              </div>
+              <div>
+                <label style={S.label}>ধরন</label>
+                <select style={{...S.select,width:"100%"}} value={newNotice.type} onChange={e=>setNewNotice({...newNotice,type:e.target.value})}>
+                  <option value="info">তথ্য (নীল)</option>
+                  <option value="warning">সতর্কতা (হলুদ)</option>
+                  <option value="success">সফলতা (সবুজ)</option>
+                  <option value="urgent">জরুরি (লাল)</option>
+                </select>
+              </div>
+            </div>
+            <label style={S.label}>বিষয় *</label>
+            <textarea style={{...S.textarea,marginBottom:14}} placeholder="নোটিশের বিষয়বস্তু লিখুন…" value={newNotice.body} onChange={e=>setNewNotice({...newNotice,body:e.target.value})}/>
+            <button style={S.btn()} onClick={addNotice}>📢 নোটিশ প্রকাশ করুন</button>
+          </div>
+
+          {/* list */}
+          <div style={S.card}>
+            <div style={S.cardTitle}>সকল নোটিশ ({notices.length} টি)</div>
+            {notices.length === 0 && <div style={{color:"#4b5e78",fontSize:13}}>কোনো নোটিশ নেই।</div>}
+            {[...notices].reverse().map(n=>(
+              <div key={n.id} style={{background:"#111827",border:"1px solid #1b2535",borderRadius:10,padding:"14px 16px",marginBottom:10,opacity:n.active?1:.5}}>
+                <div style={{display:"flex",alignItems:"center",gap:10,marginBottom:8,flexWrap:"wrap"}}>
+                  <div style={S.tag(noticeTypeColor[n.type]||"#3b82f6")}>{noticeTypeLabel[n.type]||n.type}</div>
+                  <div style={{fontWeight:700,fontSize:14,flex:1}}>{n.title}</div>
+                  <div style={{fontSize:11,color:"#4b5e78"}}>{n.date}</div>
+                  <div style={{fontSize:11,color:n.active?"#22c55e":"#e63946",fontWeight:600}}>{n.active?"● সক্রিয়":"○ নিষ্ক্রিয়"}</div>
+                </div>
+                <div style={{fontSize:13,color:"#9cb0c8",lineHeight:1.6,marginBottom:12}}>{n.body}</div>
+                <div style={{display:"flex",gap:8,flexWrap:"wrap"}}>
+                  <button style={{...S.btn(n.active?"#1b2535":"#22c55e"),fontSize:11,padding:"6px 14px"}} onClick={()=>toggleNotice(n.id)}>
+                    {n.active?"নিষ্ক্রিয় করুন":"সক্রিয় করুন"}
+                  </button>
+                  <button style={{...S.btnGhost,fontSize:11,padding:"6px 14px"}} onClick={()=>setEditNotice({...n})}>✏️ সম্পাদনা</button>
+                  <button style={{...S.btn("#e63946"),fontSize:11,padding:"6px 14px"}} onClick={()=>setConfirm({msg:"এই নোটিশটি মুছে ফেলতে চান?",onYes:()=>{deleteNotice(n.id);setConfirm(null);},onNo:()=>setConfirm(null)})}>🗑 মুছুন</button>
+                </div>
+              </div>
+            ))}
+          </div>
+        </>}
+
+        {/* ── CHANNELS ── */}
+        {tab==="channels" && <>
+          <div style={S.h1}>চ্যানেল যুক্ত করুন</div>
+          <div style={S.sub}>API-তে নেই এমন চ্যানেল ম্যানুয়ালি যুক্ত করুন</div>
+
+          <div style={S.card}>
+            <div style={S.cardTitle}>নতুন চ্যানেল</div>
+            <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:12,marginBottom:12}}>
+              <div>
+                <label style={S.label}>চ্যানেলের নাম *</label>
+                <input style={S.input} placeholder="যেমন: BBC World" value={newCh.name} onChange={e=>setNewCh({...newCh,name:e.target.value})}/>
+              </div>
+              <div>
+                <label style={S.label}>ক্যাটাগরি</label>
+                <select style={{...S.select,width:"100%"}} value={newCh.cat} onChange={e=>setNewCh({...newCh,cat:e.target.value})}>
+                  {CATEGORIES.map(c=><option key={c.id} value={c.id}>{c.label}</option>)}
+                </select>
+              </div>
+            </div>
+            <label style={S.label}>লোগো URL (ঐচ্ছিক)</label>
+            <input style={{...S.input,marginBottom:12}} placeholder="https://example.com/logo.png" value={newCh.logo} onChange={e=>setNewCh({...newCh,logo:e.target.value})}/>
+            <label style={S.label}>Stream URL * (.m3u8)</label>
+            <input style={{...S.input,marginBottom:14}} placeholder="https://stream.example.com/live/index.m3u8" value={newCh.url} onChange={e=>setNewCh({...newCh,url:e.target.value})}/>
+            <button style={S.btn()} onClick={addChannel}>📺 চ্যানেল যুক্ত করুন</button>
+          </div>
+
+          <div style={S.card}>
+            <div style={S.cardTitle}>যুক্ত করা চ্যানেল ({extraChs.length} টি)</div>
+            {extraChs.length === 0 && <div style={{color:"#4b5e78",fontSize:13}}>কোনো চ্যানেল যুক্ত হয়নি।</div>}
+            {extraChs.map(c=>(
+              <div key={c.id} style={{display:"flex",alignItems:"center",gap:12,padding:"12px 14px",background:"#111827",borderRadius:10,marginBottom:8,border:"1px solid #1b2535"}}>
+                {c.logo
+                  ? <img src={c.logo} alt="" style={{width:40,height:40,borderRadius:7,objectFit:"contain",background:"#151e2d",border:"1px solid #1b2535",flexShrink:0}} onError={e=>e.target.style.display="none"}/>
+                  : <div style={{width:40,height:40,borderRadius:7,background:"#151e2d",display:"flex",alignItems:"center",justifyContent:"center",fontSize:16,flexShrink:0}}>📺</div>
+                }
+                <div style={{flex:1,minWidth:0}}>
+                  <div style={{fontSize:13,fontWeight:600}}>{c.name}</div>
+                  <div style={{fontSize:10,color:catColor(c.cat),marginTop:2}}>{CATEGORIES.find(x=>x.id===c.cat)?.label||c.cat}</div>
+                  <div style={{fontSize:10,color:"#4b5e78",marginTop:2,whiteSpace:"nowrap",overflow:"hidden",textOverflow:"ellipsis"}}>{c.url}</div>
+                </div>
+                <button style={{...S.btn("#e63946"),fontSize:11,padding:"6px 12px",flexShrink:0}} onClick={()=>setConfirm({msg:`"${c.name}" মুছে ফেলতে চান?`,onYes:()=>{deleteChannel(c.id);setConfirm(null);},onNo:()=>setConfirm(null)})}>🗑</button>
+              </div>
+            ))}
+          </div>
+        </>}
+
+        {/* ── SETTINGS ── */}
+        {tab==="settings" && <>
+          <div style={S.h1}>সেটিংস</div>
+          <div style={S.sub}>অ্যাডমিন প্যানেলের সাধারণ সেটিংস</div>
+
+          <div style={S.card}>
+            <div style={S.cardTitle}>পাসওয়ার্ড পরিবর্তন</div>
+            <div style={{display:"grid",gridTemplateColumns:"1fr",gap:12,maxWidth:380}}>
+              <div>
+                <label style={S.label}>বর্তমান পাসওয়ার্ড</label>
+                <input type="password" style={S.input} value={newPw.cur} onChange={e=>setNewPw({...newPw,cur:e.target.value})}/>
+              </div>
+              <div>
+                <label style={S.label}>নতুন পাসওয়ার্ড</label>
+                <input type="password" style={S.input} placeholder="কমপক্ষে ৬ অক্ষর" value={newPw.next} onChange={e=>setNewPw({...newPw,next:e.target.value})}/>
+              </div>
+              <div>
+                <label style={S.label}>পাসওয়ার্ড নিশ্চিত করুন</label>
+                <input type="password" style={S.input} value={newPw.confirm} onChange={e=>setNewPw({...newPw,confirm:e.target.value})}/>
+              </div>
+              <button style={{...S.btn(),width:"fit-content"}} onClick={changePassword}>🔒 পরিবর্তন করুন</button>
+            </div>
+          </div>
+
+          <div style={S.card}>
+            <div style={S.cardTitle}>ডেটা ম্যানেজমেন্ট</div>
+            <div style={{color:"#9cb0c8",fontSize:13,marginBottom:16,lineHeight:1.7}}>
+              সমস্ত সেটিংস, নোটিশ এবং চ্যানেল পার্সিস্টেন্ট স্টোরেজে সেভ থাকে।<br/>
+              নিচের বাটনে ক্লিক করলে সব ডেটা রিসেট হয়ে যাবে।
+            </div>
+            <button style={S.btn("#e63946")} onClick={()=>setConfirm({msg:"সমস্ত ডেটা মুছে ফেলতে চান? এটি পূর্বাবস্থায় ফেরানো যাবে না।",onYes:async()=>{
+              await Promise.all([
+                window.storage.set("spiral:apiUrl", DEFAULT_API),
+                window.storage.set("spiral:notices", "[]"),
+                window.storage.set("spiral:extraChannels", "[]"),
+                window.storage.set("spiral:password", DEFAULT_PASSWORD),
+              ]);
+              setApiUrl(DEFAULT_API);setNotices([]);setExtraChs([]);setPassword(DEFAULT_PASSWORD);
+              setConfirm(null);showToast("সব ডেটা রিসেট হয়েছে।","error");
+            },onNo:()=>setConfirm(null)})}>
+              🗑 সমস্ত ডেটা রিসেট করুন
+            </button>
+          </div>
+
+          <div style={S.card}>
+            <div style={S.cardTitle}>সাইটের তথ্য</div>
+            <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:12}}>
+              {[["সাইটের নাম","SPIRAL TV"],["ভার্সন","2.0"],["স্টোরেজ","Persistent"],["ডেভেলপার","Admin"]].map(([k,v])=>(
+                <div key={k} style={{background:"#111827",border:"1px solid #1b2535",borderRadius:8,padding:"12px 14px"}}>
+                  <div style={{fontSize:10,color:"#4b5e78",letterSpacing:.5,marginBottom:4}}>{k}</div>
+                  <div style={{fontSize:13,fontWeight:600}}>{v}</div>
+                </div>
+              ))}
+            </div>
+          </div>
+        </>}
+
+      </div>
+
+      {/* EDIT NOTICE MODAL */}
+      {editNotice && (
+        <div style={{position:"fixed",inset:0,background:"rgba(0,0,0,.75)",zIndex:1000,display:"flex",alignItems:"center",justifyContent:"center",padding:16}}>
+          <div style={{background:"#0d1117",border:"1px solid #1b2535",borderRadius:16,padding:"28px 28px",width:"100%",maxWidth:480}}>
+            <div style={{fontFamily:"'Bebas Neue',sans-serif",fontSize:18,letterSpacing:2,marginBottom:20}}>নোটিশ সম্পাদনা</div>
+            <label style={S.label}>শিরোনাম</label>
+            <input style={{...S.input,marginBottom:12}} value={editNotice.title} onChange={e=>setEditNotice({...editNotice,title:e.target.value})}/>
+            <label style={S.label}>ধরন</label>
+            <select style={{...S.select,width:"100%",marginBottom:12}} value={editNotice.type} onChange={e=>setEditNotice({...editNotice,type:e.target.value})}>
+              <option value="info">তথ্য</option><option value="warning">সতর্কতা</option>
+              <option value="success">সফলতা</option><option value="urgent">জরুরি</option>
+            </select>
+            <label style={S.label}>বিষয়</label>
+            <textarea style={{...S.textarea,marginBottom:16}} value={editNotice.body} onChange={e=>setEditNotice({...editNotice,body:e.target.value})}/>
+            <div style={{display:"flex",gap:10}}>
+              <button style={S.btn()} onClick={saveEditedNotice}>✅ সেভ করুন</button>
+              <button style={S.btnGhost} onClick={()=>setEditNotice(null)}>বাতিল</button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {confirm && <Confirm msg={confirm.msg} onYes={confirm.onYes} onNo={confirm.onNo}/>}
+      {toast && <Toast msg={toast.msg} type={toast.type} onDone={()=>setToast(null)}/>}
+    </div>
+  );
+}
